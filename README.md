@@ -29,7 +29,15 @@ npm run dev -- root
 
 You can also set `DW_GAME` in `.env` instead of passing the game name. Requires Node 22+.
 
-`DW_DEVICEID` is the `deviceID` your game client sends at login. You can copy it from a mitmproxy capture (`hooked.yaml` has `record` and `playback` scripts for each game).
+`DW_DEVICEID` is the `deviceID` sent at login. To make one, run:
+
+```sh
+npm run device-id
+```
+
+This prints a random v5 UUID (add `--upper` for uppercase). Generate it once and keep it in `.env`: a new ID looks like a new device to the server.
+
+You can also copy your real client's `deviceID` from a mitmproxy capture (`hooked.yaml` has `record` and `playback` scripts for each game).
 
 ## Secrets
 
