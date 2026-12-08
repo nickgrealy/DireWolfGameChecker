@@ -39,3 +39,15 @@ export function gameKeys(value: unknown): GameKey[] | null {
 }
 
 export const isString = (v: unknown, max = MAX_FIELD): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
+
+/**
+ * Logs a failed upstream call without anything from the request or Dire Wolf's response body:
+ * only the route, game, and the HTTP status or Node error code. Error messages can echo header
+ * values (the token) or the email, so they're never logged.
+ */
+export function logFailure(route: string, game: string, err: unknown): void {
+  const message = err instanceof Error ? err.message : '';
+  const status = /HTTP (\d{3})/.exec(message)?.[1];
+  const code = (err as { code?: unknown })?.code;
+  console.error(`[${route} ${game}] failed: ${status ? `HTTP ${status}` : typeof code === 'string' ? code : 'error'}`);
+}

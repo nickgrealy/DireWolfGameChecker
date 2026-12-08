@@ -1,5 +1,5 @@
 import { GAMES, authenticate, isGameKey } from '../../shared/dw';
-import { accessDenied, isString, json, rateLimited } from './_util';
+import { accessDenied, logFailure, isString, json, rateLimited } from './_util';
 
 /**
  * POST /api/login
@@ -26,7 +26,7 @@ export default {
       return json(200, { game, screenName: auth.data.attributes?.client?.ScreenName, issuedAt: auth.data.timestamp, token: auth.raw });
     } catch (err) {
       const message = (err as Error).message;
-      console.error(`[login ${game}] ${message.slice(0, 200)}`);
+      logFailure('login', game, err);
       return json(/^Auth failed: HTTP 4\d\d/.test(message) ? 401 : 502, { error: message.slice(0, 300) });
     }
   },

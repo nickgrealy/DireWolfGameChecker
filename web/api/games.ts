@@ -1,5 +1,5 @@
 import { GAMES, getGames, isGameKey, summarise, type AuthenticationData } from '../../shared/dw';
-import { MAX_TOKEN, accessDenied, isString, json, rateLimited } from './_util';
+import { MAX_TOKEN, accessDenied, logFailure, isString, json, rateLimited } from './_util';
 
 /**
  * POST /api/games
@@ -32,7 +32,7 @@ export default {
       return json(200, { game, checkedAt: Date.now(), games: summarise(games, auth.accountID) });
     } catch (err) {
       const message = (err as Error).message;
-      console.error(`[games ${game}] ${message.slice(0, 200)}`);
+      logFailure('games', game, err);
       // Pass Dire Wolf's status through, so a rejected cross-game token is visible as such.
       return json(/^getgames failed: HTTP 4\d\d/.test(message) ? 401 : 502, { error: message.slice(0, 300) });
     }
