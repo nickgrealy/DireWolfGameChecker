@@ -41,6 +41,8 @@
     .turn.mine { color: var(--accent); font-weight: 600; }
     .meta { color: var(--muted); font-size: 13px; grid-column: 1 / -1; }
     .players span.active { font-weight: 600; color: var(--ink); }
+    .footer { color: var(--muted); font-size: 13px; text-align: center; }
+    .footer a { color: var(--accent); }
     .empty { padding: 14px 16px; color: var(--muted); }
     @media (max-width: 560px) { .creds, .creds details[open] { grid-template-columns: 1fr; } }
   </style>
@@ -64,6 +66,7 @@
   </div>
 
   <div id="games"></div>
+  <p class="footer"><a href="/docs/">API docs</a> · <a href="/openapi.yaml">openapi.yaml</a></p>
 </main>
 
 <script>

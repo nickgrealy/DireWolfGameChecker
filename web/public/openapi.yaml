@@ -1,0 +1,279 @@
+openapi: 3.1.0
+info:
+  title: DireWolfGameChecker web API
+  version: 1.0.0
+  summary: The two stateless Vercel functions the web page calls.
+  description: |
+    Browsers can't call the Dire Wolf endpoints directly (no CORS for `userpassauth`, and getgames' CORS policy
+    rejects `dwd_platform_token` and `x-client*`). These functions make those calls server-side, with the exact
+    headers the game clients send, and return a trimmed response.
+
+    Flow: `POST /api/login` once, then send the returned `token` to `POST /api/games` for any game.
+
+    Nothing is stored or logged. Failures are logged as route, game and HTTP status only.
+  license:
+    name: ISC
+    identifier: ISC
+servers:
+  - url: /
+    description: This deployment
+tags:
+  - name: Games
+    description: Log in to Dire Wolf and list active games, through this server.
+security:
+  - {}
+  - accessKey: []
+paths:
+  /api/login:
+    post:
+      tags: [Games]
+      operationId: login
+      summary: Log in as a game's client
+      description: |
+        Calls Dire Wolf's `userpassauth` once, as the client of `game`, and returns the raw auth response as `token`.
+        The token works as `dwd_platform_token` for that game, and is accepted (or not) by the others: try it.
+
+        Rate limit: 10 requests a minute per IP, per warm instance (best effort).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              game: dune
+              username: player@example.com
+              password: not-a-real-password
+              deviceId: 3F2504E0-4F89-51D3-9A0C-0305E82C3301
+      responses:
+        '200':
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Dire Wolf rejected the login (any upstream 4xx), or the access key is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                upstream:
+                  value: { error: 'Auth failed: HTTP 401 ...' }
+                accessKey:
+                  value: { error: Wrong access key }
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+  /api/games:
+    post:
+      tags: [Games]
+      operationId: getGames
+      summary: List active games
+      description: |
+        Calls `getgames` for `game`, sending `token` verbatim as `dwd_platform_token`, and returns a summary per game.
+        The response has no tokens, account IDs or player metadata.
+
+        Rate limit: 30 requests a minute per IP, per warm instance (best effort).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GamesRequest'
+      responses:
+        '200':
+          description: The account's active games for that title.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GamesResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Dire Wolf rejected the token (any upstream 4xx, e.g. expired or from another game), or the access key is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                error: 'getgames failed: HTTP 403 ...'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+components:
+  securitySchemes:
+    accessKey:
+      type: apiKey
+      in: header
+      name: x-access-key
+      description: Required only when the deployment sets the `ACCESS_KEY` environment variable.
+  responses:
+    BadRequest:
+      description: Unknown game, a missing field, or a token that isn't a Dire Wolf auth response.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            game:
+              value: { error: Unknown game }
+            fields:
+              value: { error: 'Email, password and device ID are required' }
+            token:
+              value: { error: 'Invalid token: authenticate first' }
+    MethodNotAllowed:
+      description: Anything but POST.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example: { error: Use POST }
+    TooManyRequests:
+      description: Over the per-IP rate limit.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example: { error: 'Too many requests, try again in a minute' }
+    BadGateway:
+      description: Dire Wolf returned a 5xx or couldn't be reached. `error` holds the first 300 characters of the failure.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    GameKey:
+      type: string
+      enum: [dune, ark, root]
+      description: '`dune` is Dune: Imperium (client `worm`), `ark` is Ark Nova (`zoo`), `root` is Root (`tuber`).'
+    LoginRequest:
+      type: object
+      required: [game, username, password, deviceId]
+      properties:
+        game:
+          $ref: '#/components/schemas/GameKey'
+        username:
+          type: string
+          format: email
+          minLength: 1
+          maxLength: 256
+          description: The Dire Wolf account email.
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 256
+          writeOnly: true
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: Sent as `deviceID`. Keep it stable; a new value looks like a new device. The page generates an uppercase UUID.
+    LoginResponse:
+      type: object
+      required: [game, issuedAt, token]
+      properties:
+        game:
+          $ref: '#/components/schemas/GameKey'
+        screenName:
+          type: string
+          description: '`attributes.client.ScreenName` from the auth response, when present.'
+        issuedAt:
+          type: integer
+          description: The auth response's `timestamp`.
+        token:
+          type: string
+          maxLength: 8192
+          description: |
+            The exact Dire Wolf auth response body: a JSON document (the signed account document: `accountID`, `username`, `timestamp`, `attributes`, `signature`, …),
+            as a string. It's a bearer credential until it expires. Send it back unchanged; the signature covers these bytes.
+    GamesRequest:
+      type: object
+      required: [game, token]
+      properties:
+        game:
+          $ref: '#/components/schemas/GameKey'
+        token:
+          type: string
+          minLength: 1
+          maxLength: 8192
+          description: '`token` from `/api/login`, unchanged. Must parse as JSON with a string `accountID`.'
+      example:
+        game: ark
+        token: '{"accountID":"00000000-0000-0000-0000-000000000000","username":"player@example.com","timestamp":1765000000000,"ipAddress":"203.0.113.7","signature":"EXAMPLE"}'
+    GamesResponse:
+      type: object
+      required: [game, checkedAt, games]
+      properties:
+        game:
+          $ref: '#/components/schemas/GameKey'
+        checkedAt:
+          type: integer
+          description: Server time of the check, in epoch milliseconds.
+        games:
+          type: array
+          items:
+            $ref: '#/components/schemas/GameSummary'
+    GameSummary:
+      type: object
+      required: [gameID, gameName, matchType, turnNumber, lastMove, createdAt, activePlayer, myTurn, players]
+      properties:
+        gameID:
+          type: string
+        gameName:
+          type: string
+        matchType:
+          type: string
+        turnNumber:
+          type: integer
+        lastMove:
+          type: integer
+          description: Epoch milliseconds.
+        createdAt:
+          type: integer
+          description: Epoch milliseconds.
+        activePlayer:
+          type: string
+          description: Username of the player whose turn it is, or `unknown`.
+        myTurn:
+          type: boolean
+        players:
+          type: array
+          items:
+            type: object
+            required: [username, isMe, isActive]
+            properties:
+              username:
+                type: string
+              isMe:
+                type: boolean
+              isActive:
+                type: boolean
+      example:
+        gameID: 11111111-2222-3333-4444-555555555555
+        gameName: Friday night
+        matchType: Async
+        turnNumber: 12
+        lastMove: 1765100000000
+        createdAt: 1764900000000
+        activePlayer: example_friend
+        myTurn: false
+        players:
+          - { username: example_player, isMe: true, isActive: false }
+          - { username: example_friend, isMe: false, isActive: true }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
