@@ -7,6 +7,8 @@ Lists your active online games for DireWolf titles (Dune: Imperium, Ark Nova, Ro
 1. **Log in**: `POST /prod/account/v2/userpassauth` with a form body (`username`, `password`, `format=json`, `deviceID`, in that order). The response is a signed JSON blob (`accountID`, `attributes`, `signature`, …).
 2. **Fetch games**: `GET /<Stage>/game/v1/getgames?client=<client>`, sending that login response **verbatim** in the `dwd_platform_token` header. It's not re-serialised, because the signature covers the exact bytes.
 
+The full request and response shapes, headers included, are in [`docs/direwolf-upstream.openapi.yaml`](docs/direwolf-upstream.openapi.yaml) (OpenAPI 3.1, unofficial).
+
 Each request copies the mitmproxy captures of the real Unity clients: the same headers, in the same order, with nothing extra. That's why it doesn't use `fetch`: undici adds `accept-language`, `sec-fetch-mode` and `connection`, and only speaks HTTP/1.1. Instead, `shared/http.ts` uses `node:http2` or `node:https` directly.
 
 | Game | `x-client` | Client version | Unity | HTTP |

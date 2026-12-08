@@ -1,0 +1,433 @@
+openapi: 3.1.0
+info:
+  title: Dire Wolf game client API (upstream, unofficial)
+  version: 0.1.0
+  summary: The two Dire Wolf endpoints this repo calls, as the Unity game clients call them.
+  description: |
+    Reverse-engineered from mitmproxy captures of the Dire Wolf Unity clients (Dune: Imperium,
+    Ark Nova, Root) and from `shared/dw.ts`. This is **not** an official or complete spec: it
+    describes only what the clients were seen sending and receiving. It is not the web app's own
+    API (`/api/login`, `/api/games`), which is specified separately.
+
+    ## Flow
+
+    1. `POST /account/v2/userpassauth` (one shared host for every game) with a form body.
+       The response is a signed JSON document. There is no separate token field.
+    2. `GET /game/v1/getgames?client=<client>` on that game's own host, sending the **exact bytes**
+       of the login response in the `dwd_platform_token` header. Don't parse and re-serialise it:
+       the `signature` covers the original bytes.
+
+    ## Matching the real client
+
+    The requests copy the captures exactly: the same headers, in the same order, and nothing
+    else. OpenAPI can't express header order or HTTP version, so they're given as
+    `x-header-order` and `x-http-version` on each operation. Note that `fetch` (undici) adds
+    `accept-language`, `sec-fetch-mode` and `connection` and only speaks HTTP/1.1, so the repo uses
+    `node:http2` / `node:https` instead.
+
+    Per-game client identity (from the `GAMES` table in `shared/dw.ts`):
+
+    | Game | `X-Client` | `X-Client-Version` | `X-Unity-Version` | HTTP | getgames server |
+    |---|---|---|---|---|---|
+    | Dune: Imperium | `worm` | `4.2.0.1854` | `6000.3.17f1` | 2 | `zqfztpavme…/ProdWorm` |
+    | Ark Nova | `zoo` | `1.3.3.956` | `6000.3.17f1` | 2 | `hakdw2ttac…/ProdZoo` |
+    | Root | `tuber` | `2.1.5.2761` | `2022.3.62f2` | 1.1 | `mw1q49b9ig…/ProdTuber` |
+
+    Over HTTP/2 header names are lowercase (as the protocol requires). Root's older Unity
+    (libcurl over HTTP/1.1) sends `Host` first and Title-Case names, as written below.
+
+    Client versions change when a game updates; bump them in `shared/dw.ts`.
+
+    ## Unknowns
+
+    Error response bodies weren't captured. Treat any non-200 status as a failure. A rejected
+    or expired token on getgames comes back as a 4xx. Token lifetime isn't known.
+  license:
+    name: ISC
+    identifier: ISC
+
+externalDocs:
+  description: Implementation (shared/dw.ts, shared/http.ts)
+  url: https://github.com/nickgrealy/DireWolfGameChecker
+
+tags:
+  - name: account
+    description: Login (one host for every game).
+  - name: game
+    description: Per-game endpoints (one host and stage per game).
+
+paths:
+  /account/v2/userpassauth:
+    servers:
+      - url: https://ak57vzqnbk.execute-api.us-west-2.amazonaws.com/prod
+        description: Account API, shared by every game
+    post:
+      tags: [account]
+      operationId: userPassAuth
+      summary: Log in with username (email) and password
+      description: |
+        Logs in as the game client named by the `X-Client*` headers. Each game's client logs in
+        with its own identity, though the response format is the same.
+
+        The response body is itself the credential: send it back verbatim as
+        `dwd_platform_token` on getgames.
+      x-http-version: "2 (Dune, Ark Nova); 1.1 (Root)"
+      x-header-order:
+        - Host            # HTTP/1.1 only; over HTTP/2 this is the :authority pseudo-header
+        - User-Agent
+        - Accept
+        - Accept-Encoding
+        - X-Client-Platform
+        - X-Client-Version
+        - X-Client
+        - Content-Type
+        - X-Unity-Version
+        - Content-Length
+      parameters:
+        - $ref: '#/components/parameters/UserAgent'
+        - $ref: '#/components/parameters/Accept'
+        - $ref: '#/components/parameters/AcceptEncoding'
+        - $ref: '#/components/parameters/XClientPlatform'
+        - $ref: '#/components/parameters/XClientVersion'
+        - $ref: '#/components/parameters/XClient'
+        - $ref: '#/components/parameters/XUnityVersion'
+      requestBody:
+        required: true
+        description: |
+          `application/x-www-form-urlencoded`, fields in this order: `username`, `password`,
+          `format`, `deviceID`. Values are percent-encoded (`encodeURIComponent`).
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UserPassAuthRequest'
+            examples:
+              login:
+                summary: Placeholder credentials
+                value:
+                  username: player@example.com
+                  password: example-password
+                  format: json
+                  deviceID: 00000000-0000-5000-8000-000000000000
+      responses:
+        '200':
+          description: |
+            Logged in. The body is a signed JSON document (`application/json`). Keep the raw text:
+            it is the `dwd_platform_token` for getgames.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthenticationData'
+              examples:
+                loggedIn:
+                  summary: Placeholder values
+                  value:
+                    accountID: 00000000-0000-0000-0000-000000000001
+                    username: player@example.com
+                    timestamp: 1765000000000
+                    ipAddress: 203.0.113.10
+                    attributes:
+                      client:
+                        EmailVerified: true
+                        ScreenNameID: '1234'
+                        AccountCreatedOn: 1600000000000
+                        ScreenName: ExamplePlayer
+                        ReceiveMarketingEmails: false
+                        OwnedProducts: [example-product]
+                    signature: EXAMPLE-SIGNATURE-NOT-REAL
+        default:
+          description: Login failed (wrong credentials or rejected client). Body format not captured.
+          content:
+            '*/*':
+              schema: {}
+
+  /game/v1/getgames:
+    servers:
+      - url: https://zqfztpavme.execute-api.us-west-2.amazonaws.com/ProdWorm
+        description: 'Dune: Imperium (client=worm, HTTP/2)'
+      - url: https://hakdw2ttac.execute-api.us-west-2.amazonaws.com/ProdZoo
+        description: Ark Nova (client=zoo, HTTP/2)
+      - url: https://mw1q49b9ig.execute-api.us-west-2.amazonaws.com/ProdTuber
+        description: Root (client=tuber, HTTP/1.1)
+    get:
+      tags: [game]
+      operationId: getGames
+      summary: List the account's active games for one title
+      description: |
+        Returns the account's active (in-progress) games for the title served by this host.
+        The `client` query value and `X-Client` header must match the host (see the table above).
+
+        Whether a token from one game's login works on another game's getgames isn't settled;
+        the web app has a cross-game test for it.
+      x-http-version: "2 (Dune, Ark Nova); 1.1 (Root)"
+      x-header-order:
+        - Host            # HTTP/1.1 only
+        - User-Agent
+        - Accept
+        - Accept-Encoding
+        - X-Client-Platform
+        - X-Client-Version
+        - X-Client
+        - dwd_platform_token
+        - X-Unity-Version
+      security:
+        - dwdPlatformToken: []
+      parameters:
+        - name: client
+          in: query
+          required: true
+          description: The game's client code. Must match the host and `X-Client`.
+          schema:
+            $ref: '#/components/schemas/ClientCode'
+          example: worm
+        - $ref: '#/components/parameters/UserAgent'
+        - $ref: '#/components/parameters/Accept'
+        - $ref: '#/components/parameters/AcceptEncoding'
+        - $ref: '#/components/parameters/XClientPlatform'
+        - $ref: '#/components/parameters/XClientVersion'
+        - $ref: '#/components/parameters/XClient'
+        - $ref: '#/components/parameters/XUnityVersion'
+      responses:
+        '200':
+          description: The active games (may be an empty array).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Game'
+              examples:
+                oneGame:
+                  summary: One two-player Dune game (placeholder values)
+                  value:
+                    - gameID: 00000000-0000-0000-0000-00000000aaaa
+                      options:
+                        RiseOfIx: 'True'
+                        TurnTimer: '20'
+                      names:
+                        - accountID: 00000000-0000-0000-0000-000000000001
+                          username: ExamplePlayer
+                          metadata:
+                            PlayerColor: Red
+                        - accountID: 00000000-0000-0000-0000-000000000002
+                          username: OtherPlayer
+                          metadata:
+                            PlayerColor: Blue
+                      activePlayer: 00000000-0000-0000-0000-000000000001
+                      selectionPlayers: []
+                      turnNumber: 7
+                      createdAt: 1765000000000
+                      lastMove: 1765100000000
+                      lastPlayed: 1765100000000
+                      gameName: Friday game
+                      matchType: Async
+        '4XX':
+          description: Token missing, invalid, expired, or not accepted for this game. Body format not captured.
+          content:
+            '*/*':
+              schema: {}
+        default:
+          description: Other failure. Body format not captured.
+          content:
+            '*/*':
+              schema: {}
+
+components:
+  securitySchemes:
+    dwdPlatformToken:
+      type: apiKey
+      in: header
+      name: dwd_platform_token
+      description: |
+        The raw body of a `userpassauth` 200 response, byte for byte (a JSON string with no
+        whitespace changes). It's a bearer credential until it expires: don't log it.
+        Note the underscore in the header name.
+
+  parameters:
+    UserAgent:
+      name: User-Agent
+      in: header
+      required: true
+      description: Unity's libcurl user agent, with the game's Unity version.
+      schema:
+        type: string
+        pattern: '^UnityPlayer/\S+ \(UnityWebRequest/1\.0, libcurl/8\.10\.1-DEV\)$'
+      examples:
+        unity6:
+          summary: Dune, Ark Nova
+          value: UnityPlayer/6000.3.17f1 (UnityWebRequest/1.0, libcurl/8.10.1-DEV)
+        unity2022:
+          summary: Root
+          value: UnityPlayer/2022.3.62f2 (UnityWebRequest/1.0, libcurl/8.10.1-DEV)
+    Accept:
+      name: Accept
+      in: header
+      required: true
+      description: Sent as `*/*`. (OpenAPI tooling may ignore an `Accept` parameter; send it anyway.)
+      schema:
+        type: string
+        const: '*/*'
+    AcceptEncoding:
+      name: Accept-Encoding
+      in: header
+      required: true
+      description: Responses may be gzip or deflate compressed.
+      schema:
+        type: string
+        const: deflate, gzip
+    XClientPlatform:
+      name: X-Client-Platform
+      in: header
+      required: true
+      description: Unity runtime platform. Captured from the macOS clients.
+      schema:
+        type: string
+        example: OSXPlayer
+    XClientVersion:
+      name: X-Client-Version
+      in: header
+      required: true
+      description: The game build's version.
+      schema:
+        type: string
+        pattern: '^\d+\.\d+\.\d+\.\d+$'
+      examples:
+        dune: { value: 4.2.0.1854 }
+        ark: { value: 1.3.3.956 }
+        root: { value: 2.1.5.2761 }
+    XClient:
+      name: X-Client
+      in: header
+      required: true
+      schema:
+        $ref: '#/components/schemas/ClientCode'
+    XUnityVersion:
+      name: X-Unity-Version
+      in: header
+      required: true
+      description: Same Unity version as in `User-Agent`.
+      schema:
+        type: string
+      examples:
+        unity6:
+          summary: Dune, Ark Nova
+          value: 6000.3.17f1
+        unity2022:
+          summary: Root
+          value: 2022.3.62f2
+
+  schemas:
+    ClientCode:
+      type: string
+      description: 'Game client code: `worm` = Dune: Imperium, `zoo` = Ark Nova, `tuber` = Root.'
+      enum: [worm, zoo, tuber]
+
+    UserPassAuthRequest:
+      type: object
+      required: [username, password, format, deviceID]
+      properties:
+        username:
+          type: string
+          description: Account email.
+          format: email
+        password:
+          type: string
+          format: password
+        format:
+          type: string
+          const: json
+        deviceID:
+          type: string
+          description: |
+            A stable per-device UUID. Any UUID works (the CLI makes a random v5 one with
+            `npm run device-id`); a new value looks like a new device to the server.
+      # Field order matters for matching the client; JSON Schema can't express it.
+      x-field-order: [username, password, format, deviceID]
+
+    AuthenticationData:
+      type: object
+      description: The signed login document. `signature` covers the exact response bytes.
+      required: [accountID, username, timestamp, ipAddress, signature]
+      properties:
+        accountID:
+          type: string
+          description: The account's ID. Matches `Game.activePlayer` and `GamePlayer.accountID`.
+        username:
+          type: string
+        timestamp:
+          type: integer
+          description: Issue time (epoch milliseconds, assumed).
+        ipAddress:
+          type: string
+          description: The caller's IP as the server saw it.
+        attributes:
+          type: object
+          properties:
+            client:
+              type: object
+              properties:
+                EmailVerified: { type: boolean }
+                ScreenNameID: { type: string }
+                AccountCreatedOn: { type: integer }
+                ScreenName:
+                  type: string
+                  description: The in-game display name (shown as `username` in getgames).
+                ReceiveMarketingEmails: { type: boolean }
+                OwnedProducts:
+                  type: array
+                  items: { type: string }
+              additionalProperties: true
+          additionalProperties: true
+        signature:
+          type: string
+      additionalProperties: true
+
+    GamePlayer:
+      type: object
+      required: [accountID, username, metadata]
+      properties:
+        accountID: { type: string }
+        username:
+          type: string
+          description: Screen name.
+        metadata:
+          type: object
+          description: Differs per game, e.g. Dune has `PlayerColor`; Ark Nova has `Color`, `Avatar`, `steamID`.
+          additionalProperties: { type: string }
+
+    Game:
+      type: object
+      required:
+        - gameID
+        - options
+        - names
+        - activePlayer
+        - selectionPlayers
+        - turnNumber
+        - createdAt
+        - lastMove
+        - lastPlayed
+        - gameName
+        - matchType
+      properties:
+        gameID: { type: string }
+        options:
+          type: object
+          description: Game settings. Every value is a string, e.g. `"True"`, `"20"`.
+          additionalProperties: { type: string }
+        names:
+          type: array
+          description: The players.
+          items: { $ref: '#/components/schemas/GamePlayer' }
+        activePlayer:
+          type: string
+          description: accountID of the player whose turn it is.
+        selectionPlayers:
+          type: array
+          items: { type: string }
+        turnNumber: { type: integer }
+        createdAt: { type: integer, description: Epoch milliseconds. }
+        lastMove: { type: integer, description: Epoch milliseconds. }
+        lastPlayed: { type: integer, description: Epoch milliseconds. }
+        gameName: { type: string }
+        matchType: { type: string }
+      additionalProperties: true
