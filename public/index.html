@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>My DireWolf games</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e2dc; --accent: #b4541c; --mine: #fdf1e8; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #161614; --card: #1f1f1c; --ink: #ecebe6; --muted: #9a998f; --line: #33322d; --accent: #f0915a; --mine: #2e2219; } }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+    main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+    header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+    h1 { font-size: 22px; margin: 0; }
+    .controls { display: flex; gap: 8px; align-items: center; }
+    select, button, input { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+    button { cursor: pointer; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:disabled { opacity: .6; cursor: default; }
+    .status { color: var(--muted); font-size: 13px; margin: -8px 0 16px; min-height: 1em; }
+    section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
+    section h2 { font-size: 16px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
+    section h2 small { color: var(--muted); font-weight: normal; }
+    .game { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+    .game:last-child { border-bottom: 0; }
+    .game.mine { background: var(--mine); }
+    .name { font-weight: 600; }
+    .turn { text-align: right; white-space: nowrap; }
+    .turn.mine { color: var(--accent); font-weight: 600; }
+    .meta { color: var(--muted); font-size: 13px; grid-column: 1 / -1; }
+    .players span.active { font-weight: 600; color: var(--ink); }
+    .empty, .error { padding: 14px 16px; color: var(--muted); }
+    .error { color: #c0392b; }
+    form.key { display: flex; gap: 8px; flex-wrap: wrap; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+    form.key input { flex: 1; min-width: 220px; }
+    form.key p { flex-basis: 100%; margin: 0 0 4px; color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>My DireWolf games</h1>
+    <div class="controls" id="controls" hidden>
+      <select id="game" aria-label="Game">
+        <option value="all">All games</option>
+        <option value="dune">Dune: Imperium</option>
+        <option value="ark">Ark Nova</option>
+        <option value="root">Root</option>
+      </select>
+      <button id="refresh" class="primary">Refresh</button>
+      <button id="forget" title="Forget the access key on this device">Sign out</button>
+    </div>
+  </header>
+
+  <form class="key" id="keyForm" hidden>
+    <p>Enter the access key (the <code>ACCESS_KEY</code> set on the server). It's kept in this browser only.</p>
+    <input id="key" type="password" autocomplete="current-password" placeholder="Access key" required>
+    <button class="primary">Save</button>
+  </form>
+
+  <div class="status" id="status"></div>
+  <div id="results"></div>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const STORE = 'dwAccessKey';
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ago = (ms) => {
+    if (!ms) return 'never';
+    const s = Math.round((Date.now() - ms) / 1000);
+    if (s < 60) return 'just now';
+    const units = [['d', 86400], ['h', 3600], ['m', 60]];
+    for (const [u, n] of units) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
+  };
+
+  function showKeyForm() {
+    $('keyForm').hidden = false;
+    $('controls').hidden = true;
+    $('results').innerHTML = '';
+    $('key').focus();
+  }
+
+  function render(data) {
+    $('results').innerHTML = data.results.map((r) => {
+      if (r.error) return `<section><h2>${esc(r.name)}</h2><div class="error">${esc(r.error)}</div></section>`;
+      const mine = r.games.filter((g) => g.myTurn).length;
+      const games = [...r.games].sort((a, b) => b.myTurn - a.myTurn || b.lastMove - a.lastMove);
+      const rows = games.map((g) => `
+        <div class="game${g.myTurn ? ' mine' : ''}">
+          <div class="name">${esc(g.gameName)}</div>
+          <div class="turn${g.myTurn ? ' mine' : ''}">${g.myTurn ? 'Your turn' : `Waiting on ${esc(g.activePlayer)}`}</div>
+          <div class="meta">
+            Turn ${g.turnNumber} · ${esc(g.matchType)} · last move ${ago(g.lastMove)} ·
+            <span class="players">${g.players.map((p) => `<span class="${p.isActive ? 'active' : ''}">${esc(p.isMe ? 'you' : p.username)}</span>`).join(', ')}</span>
+          </div>
+        </div>`).join('');
+      return `<section>
+        <h2>${esc(r.name)} <small>${r.games.length} game${r.games.length === 1 ? '' : 's'}${mine ? `, ${mine} your turn` : ''}</small></h2>
+        ${rows || '<div class="empty">No active games.</div>'}
+      </section>`;
+    }).join('');
+    const total = data.results.reduce((n, r) => n + (r.games ? r.games.filter((g) => g.myTurn).length : 0), 0);
+    document.title = total ? `(${total}) My DireWolf games` : 'My DireWolf games';
+    $('status').textContent = `Checked ${new Date(data.checkedAt).toLocaleTimeString()}`;
+  }
+
+  async function load() {
+    const key = localStorage.getItem(STORE);
+    if (!key) return showKeyForm();
+    $('keyForm').hidden = true;
+    $('controls').hidden = false;
+    $('refresh').disabled = true;
+    $('status').textContent = 'Checking…';
+    try {
+      const res = await fetch(`/api/games?game=${encodeURIComponent($('game').value)}`, { headers: { 'x-access-key': key } });
+      const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (res.status === 401) {
+        localStorage.removeItem(STORE);
+        showKeyForm();
+        $('status').textContent = 'That access key was rejected.';
+        return;
+      }
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      render(body);
+    } catch (err) {
+      $('status').textContent = `Couldn't load games: ${err.message}`;
+    } finally {
+      $('refresh').disabled = false;
+    }
+  }
+
+  $('keyForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    localStorage.setItem(STORE, $('key').value.trim());
+    $('key').value = '';
+    load();
+  });
+  $('refresh').addEventListener('click', load);
+  $('game').addEventListener('change', () => { localStorage.setItem('dwGame', $('game').value); load(); });
+  $('forget').addEventListener('click', () => { localStorage.removeItem(STORE); showKeyForm(); $('status').textContent = ''; });
+
+  $('game').value = localStorage.getItem('dwGame') || 'all';
+  load();
+</script>
+</body>
+</html>
