@@ -51,13 +51,13 @@ You can also copy your real client's `deviceID` from a mitmproxy capture (`hooke
 
 Anyone with a Dire Wolf account can sign in and see their games. Browsers can't call the Dire Wolf endpoints directly: getgames' CORS policy doesn't allow the `dwd_platform_token` or `x-client*` headers, userpassauth has no CORS at all, and pages can't set `User-Agent`. So the page goes through a small, stateless Vercel function that reuses `shared/`:
 
-- `web/public/index.html` is the page. Users enter their password once, at sign-in. The page keeps the returned session (the raw auth responses) in a JS variable only, so a reload or Sign out asks for the password again. Only the email and a generated device ID are saved in `localStorage`, and users can paste their own device ID under Advanced.
-- `web/api/login.ts` handles `POST /api/login` with `{ username, password, deviceId }`. It logs in once per game, since each client sends its own `x-client` headers, and returns `{ screenName, tokens: { dune, ark, root }, errors }`.
-- `web/api/games.ts` handles `POST /api/games` with `{ tokens }`. It sends each token verbatim as `dwd_platform_token` and returns game names, turns and players only. A rejected token comes back as `expired: true`, and the page then asks for the password again.
+- `web/public/index.html` is the page. There's one email and password form, then a group per game with **Auth** and **Get games** buttons. Auth logs in as that game's client. Get games, on any game, uses the most recent auth, whichever game it came from, and says when that's cross-game. That lets you test whether a token from one game works for another. The password and the auth response stay in the tab's memory. Only the email and a generated device ID are saved in `localStorage`, and users can paste their own device ID under Advanced.
+- `web/api/login.ts` handles `POST /api/login` with `{ game, username, password, deviceId }`. It authenticates once as that game's client and returns `{ token, screenName }`, where `token` is the raw auth response.
+- `web/api/games.ts` handles `POST /api/games` with `{ game, token }`. It sends the token verbatim as `dwd_platform_token` and returns game names, turns and players only. If Dire Wolf rejects the token, it passes the status through.
 - Neither function stores or logs request bodies. `web/api/_util.ts` holds shared helpers; Vercel doesn't deploy `_`-prefixed files as routes.
 - `web/vercel.json` pins the function to `pdx1` (us-west-2), the same AWS region as the Dire Wolf APIs.
 
-Abuse guards: an optional `ACCESS_KEY` env var. If it's set, users must enter it once, under Advanced. There's also a best-effort limit per IP, per warm instance: 5 logins and 20 refreshes a minute.
+Abuse guards: an optional `ACCESS_KEY` env var. If it's set, users must enter it once, under Advanced. There's also a best-effort limit per IP, per warm instance: 10 logins and 30 fetches a minute.
 
 ### Deploy
 
@@ -74,6 +74,6 @@ No Dire Wolf credentials are configured on the server.
 ## Secrets
 
 - CLI: credentials come only from `.env`, which is gitignored. The repo contains no real values.
-- Web app: passwords are never stored. The password goes to `/api/login` once and on to Dire Wolf. The session tokens live only in the tab's memory, but they're bearer credentials until they expire, so the page loads no third-party scripts. The server keeps nothing.
+- Web app: passwords are never stored. The password goes to `/api/login` only when you press Auth, and on to Dire Wolf. The password and tokens live only in the tab's memory. Tokens are bearer credentials until they expire, so the page loads no third-party scripts. The server keeps nothing.
 - The login response is a bearer credential: anyone holding it can call getgames as you until it expires. The script never logs it, and logs mask the device ID and account ID.
 - `*.har` captures contain your password and that token. They're gitignored, so don't commit or paste them.
