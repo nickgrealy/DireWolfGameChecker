@@ -2,10 +2,10 @@
   "name": "direwolfgamechecker",
   "version": "1.0.0",
   "description": "DireWolfGameChecker",
-  "main": "src/run.ts",
+  "main": "cli/run.ts",
   "scripts": {
-    "dev": "tsx --env-file=.env src/run.ts",
-    "device-id": "tsx src/device-id.ts",
+    "dev": "tsx --env-file=.env cli/run.ts",
+    "device-id": "tsx cli/device-id.ts",
     "typecheck": "tsc -p . --noEmit"
   },
   "repository": {

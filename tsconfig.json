@@ -15,7 +15,8 @@
     "skipLibCheck": true
   },
   "include": [
-    "src",
-    "api"
+    "shared",
+    "cli",
+    "web/api"
   ]
 }

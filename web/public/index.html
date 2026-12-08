@@ -33,9 +33,13 @@
     .players span.active { font-weight: 600; color: var(--ink); }
     .empty, .error { padding: 14px 16px; color: var(--muted); }
     .error { color: #c0392b; }
-    form.key { display: flex; gap: 8px; flex-wrap: wrap; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
-    form.key input { flex: 1; min-width: 220px; }
-    form.key p { flex-basis: 100%; margin: 0 0 4px; color: var(--muted); font-size: 13px; }
+    form.login { display: grid; gap: 12px; max-width: 420px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+    form.login label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+    form.login input { width: 100%; }
+    form.login .lead { margin: 0; }
+    form.login details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+    form.login details[open] { display: grid; gap: 8px; }
+    .hint { margin: 0; color: var(--muted); font-size: 12px; }
   </style>
 </head>
 <body>
@@ -50,14 +54,22 @@
         <option value="root">Root</option>
       </select>
       <button id="refresh" class="primary">Refresh</button>
-      <button id="forget" title="Forget the access key on this device">Sign out</button>
+      <button id="forget" title="Remove your password from this browser">Sign out</button>
     </div>
   </header>
 
-  <form class="key" id="keyForm" hidden>
-    <p>Enter the access key (the <code>ACCESS_KEY</code> set on the server). It's kept in this browser only.</p>
-    <input id="key" type="password" autocomplete="current-password" placeholder="Access key" required>
-    <button class="primary">Save</button>
+  <form class="login" id="loginForm" hidden>
+    <p class="lead">Sign in with your Dire Wolf account to see your active Dune: Imperium, Ark Nova and Root games.</p>
+    <label>Email <input id="username" type="email" autocomplete="username" required></label>
+    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
+    <details>
+      <summary>Advanced</summary>
+      <label>Device ID <input id="deviceId" autocomplete="off" spellcheck="false"></label>
+      <p class="hint">Generated for this browser. You can paste your game client's device ID instead.</p>
+      <label id="accessKeyRow" hidden>Access key <input id="accessKey" type="password" autocomplete="off"></label>
+    </details>
+    <button class="primary">Sign in</button>
+    <p class="hint">Unofficial tool, not affiliated with Dire Wolf Digital. Your email, password and device ID are saved in this browser only. Each refresh sends them over HTTPS to this site's server, which uses them to log in to Dire Wolf and doesn't store them.</p>
   </form>
 
   <div class="status" id="status"></div>
@@ -66,22 +78,29 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
-  const STORE = 'dwAccessKey';
+  const STORE = 'dwLogin';
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ago = (ms) => {
     if (!ms) return 'never';
     const s = Math.round((Date.now() - ms) / 1000);
     if (s < 60) return 'just now';
-    const units = [['d', 86400], ['h', 3600], ['m', 60]];
-    for (const [u, n] of units) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
+    for (const [u, n] of [['d', 86400], ['h', 3600], ['m', 60]]) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
   };
+  const getLogin = () => { try { return JSON.parse(localStorage.getItem(STORE)) || null; } catch { return null; } };
 
-  function showKeyForm() {
-    $('keyForm').hidden = false;
+  function showLogin(message) {
+    const saved = getLogin() || {};
+    $('username').value = saved.username || '';
+    $('password').value = '';
+    $('deviceId').value = saved.deviceId || crypto.randomUUID().toUpperCase();
+    $('accessKey').value = saved.accessKey || '';
+    if (saved.accessKey) $('accessKeyRow').hidden = false;
+    $('loginForm').hidden = false;
     $('controls').hidden = true;
     $('results').innerHTML = '';
-    $('key').focus();
+    $('status').textContent = message || '';
+    (saved.username ? $('password') : $('username')).focus();
   }
 
   function render(data) {
@@ -105,26 +124,33 @@
     }).join('');
     const total = data.results.reduce((n, r) => n + (r.games ? r.games.filter((g) => g.myTurn).length : 0), 0);
     document.title = total ? `(${total}) My DireWolf games` : 'My DireWolf games';
-    $('status').textContent = `Checked ${new Date(data.checkedAt).toLocaleTimeString()}`;
+    const who = data.results.find((r) => r.screenName)?.screenName;
+    $('status').textContent = `${who ? `Signed in as ${who}. ` : ''}Checked ${new Date(data.checkedAt).toLocaleTimeString()}`;
   }
 
   async function load() {
-    const key = localStorage.getItem(STORE);
-    if (!key) return showKeyForm();
-    $('keyForm').hidden = true;
+    const login = getLogin();
+    if (!login || !login.password) return showLogin();
+    $('loginForm').hidden = true;
     $('controls').hidden = false;
     $('refresh').disabled = true;
     $('status').textContent = 'Checking…';
     try {
-      const res = await fetch(`/api/games?game=${encodeURIComponent($('game').value)}`, { headers: { 'x-access-key': key } });
+      const res = await fetch('/api/games', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...(login.accessKey ? { 'x-access-key': login.accessKey } : {}) },
+        body: JSON.stringify({ username: login.username, password: login.password, deviceId: login.deviceId, game: $('game').value }),
+      });
       const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
       if (res.status === 401) {
-        localStorage.removeItem(STORE);
-        showKeyForm();
-        $('status').textContent = 'That access key was rejected.';
-        return;
+        $('accessKeyRow').hidden = false;
+        $('loginForm').querySelector('details').open = true;
+        return showLogin('This site needs an access key. Ask whoever runs it.');
       }
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      if (body.results.length && body.results.every((r) => r.error && r.error.startsWith('Login failed'))) {
+        return showLogin(body.results[0].error);
+      }
       render(body);
     } catch (err) {
       $('status').textContent = `Couldn't load games: ${err.message}`;
@@ -133,15 +159,25 @@
     }
   }
 
-  $('keyForm').addEventListener('submit', (e) => {
+  $('loginForm').addEventListener('submit', (e) => {
     e.preventDefault();
-    localStorage.setItem(STORE, $('key').value.trim());
-    $('key').value = '';
+    localStorage.setItem(STORE, JSON.stringify({
+      username: $('username').value.trim(),
+      password: $('password').value,
+      deviceId: $('deviceId').value.trim(),
+      accessKey: $('accessKey').value.trim() || undefined,
+    }));
+    $('password').value = '';
     load();
   });
   $('refresh').addEventListener('click', load);
   $('game').addEventListener('change', () => { localStorage.setItem('dwGame', $('game').value); load(); });
-  $('forget').addEventListener('click', () => { localStorage.removeItem(STORE); showKeyForm(); $('status').textContent = ''; });
+  $('forget').addEventListener('click', () => {
+    const saved = getLogin();
+    // Keep email and device ID for next time; forget the password.
+    if (saved) localStorage.setItem(STORE, JSON.stringify({ username: saved.username, deviceId: saved.deviceId, accessKey: saved.accessKey }));
+    showLogin('Signed out. Your password was removed from this browser.');
+  });
 
   $('game').value = localStorage.getItem('dwGame') || 'all';
   load();

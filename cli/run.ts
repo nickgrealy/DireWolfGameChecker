@@ -1,4 +1,4 @@
-import { GAMES, checkGames, credentialsFromEnv, isGameKey } from './dw';
+import { GAMES, checkGames, credentialsFromEnv, isGameKey } from '../shared/dw';
 
 // Usage: npm run dev -- <dune|ark|root>   (or set DW_GAME). Defaults to dune.
 // Reading the client version from the installed app (e.g. DuneImperium.app/Contents/Info.plist) is a possible later step.
