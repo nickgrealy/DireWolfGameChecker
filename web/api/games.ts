@@ -1,5 +1,5 @@
 import { GAMES, getGames, isGameKey, summarise, type AuthenticationData } from '../../shared/dw';
-import { MAX_TOKEN, accessDenied, logFailure, isString, json, rateLimited } from './_util';
+import { MAX_TOKEN, accessDenied, crossSiteDenied, logFailure, isString, json, rateLimited } from './_util';
 
 /**
  * POST /api/games
@@ -11,7 +11,7 @@ import { MAX_TOKEN, accessDenied, logFailure, isString, json, rateLimited } from
 export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method !== 'POST') return json(405, { error: 'Use POST' });
-    const denied = accessDenied(request) ?? rateLimited(request, 'games', 30);
+    const denied = crossSiteDenied(request) ?? accessDenied(request) ?? rateLimited(request, 'games', 30);
     if (denied) return denied;
 
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;

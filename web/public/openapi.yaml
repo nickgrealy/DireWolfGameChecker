@@ -11,6 +11,10 @@ info:
     Flow: `POST /api/login` once, then send the returned `token` to `POST /api/games` for any game.
 
     Nothing is stored or logged. Failures are logged as route, game and HTTP status only.
+
+    **Same-origin only (CSRF):** the routes send no CORS headers and reject cross-site browser requests.
+    A request needs `Content-Type: application/json` (else 415), and when a browser sends `Sec-Fetch-Site`
+    or `Origin` they must say same-origin and this host (else 403). Non-browser clients send neither and pass.
   license:
     name: ISC
     identifier: ISC
@@ -65,8 +69,12 @@ paths:
                   value: { error: 'Auth failed: HTTP 401 ...' }
                 accessKey:
                   value: { error: Wrong access key }
+        '403':
+          $ref: '#/components/responses/CrossSite'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '502':
@@ -104,8 +112,12 @@ paths:
                 $ref: '#/components/schemas/Error'
               example:
                 error: 'getgames failed: HTTP 403 ...'
+        '403':
+          $ref: '#/components/responses/CrossSite'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
         '429':
           $ref: '#/components/responses/TooManyRequests'
         '502':
@@ -131,6 +143,20 @@ components:
               value: { error: 'Email, password and device ID are required' }
             token:
               value: { error: 'Invalid token: authenticate first' }
+    CrossSite:
+      description: A cross-site browser request (`Sec-Fetch-Site` other than `same-origin`, or an `Origin` that isn't this host).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example: { error: Cross-site requests are not allowed }
+    UnsupportedMediaType:
+      description: The body isn't sent as `application/json`.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example: { error: 'Send a JSON body (Content-Type: application/json)' }
     MethodNotAllowed:
       description: Anything but POST.
       content:

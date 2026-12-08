@@ -5,30 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>DireWolfGameChecker API docs</title>
-  <!-- Pinned with SRI: a changed CDN file fails to load rather than running on a page that can send passwords. -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css"
-        integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc" crossorigin="anonymous" referrerpolicy="no-referrer">
-  <style>
-    body { margin: 0; }
-    .back { font: 14px system-ui, sans-serif; padding: 10px 20px; border-bottom: 1px solid #e4e2dc; }
-    .back a { color: #b4541c; }
-  </style>
+  <!-- Swagger UI 5.36.0 (Apache-2.0), self-hosted: this site loads nothing from other origins. -->
+  <link rel="stylesheet" href="/docs/swagger-ui/swagger-ui.css">
+  <link rel="stylesheet" href="/docs/docs.css">
 </head>
 <body>
   <div class="back"><a href="/">My DireWolf games</a> · <a href="/openapi.yaml">openapi.yaml</a></div>
   <div id="swagger-ui"></div>
-  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
-          integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script>
-    window.ui = SwaggerUIBundle({
-      url: '/openapi.yaml',
-      dom_id: '#swagger-ui',
-      deepLinking: true,
-      // Never keep the access key across reloads.
-      persistAuthorization: false,
-      // No calls to the public validator service.
-      validatorUrl: null,
-    });
-  </script>
+  <script src="/docs/swagger-ui/swagger-ui-bundle.js"></script>
+  <script src="/docs/docs.js"></script>
 </body>
 </html>

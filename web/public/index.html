@@ -5,54 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>My DireWolf games</title>
-  <style>
-    :root { color-scheme: light dark; --bg: #f6f5f2; --card: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #e4e2dc; --accent: #b4541c; --mine: #fdf1e8; --ok: #2e7d4f; --bad: #c0392b; }
-    @media (prefers-color-scheme: dark) { :root { --bg: #161614; --card: #1f1f1c; --ink: #ecebe6; --muted: #9a998f; --line: #33322d; --accent: #f0915a; --mine: #2e2219; --ok: #6cc28f; --bad: #ef7b6c; } }
-    * { box-sizing: border-box; }
-    [hidden] { display: none !important; }
-    body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
-    main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
-    h1 { font-size: 22px; margin: 0 0 16px; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 16px; overflow: hidden; }
-    .pad { padding: 16px; }
-    input, button { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
-    button { cursor: pointer; white-space: nowrap; }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    button:disabled { opacity: .5; cursor: default; }
-    .creds { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .creds label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
-    .creds details { grid-column: 1 / -1; }
-    .creds details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-    .creds details[open] { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .creds details[open] summary { grid-column: 1 / -1; }
-    .hint { margin: 0; color: var(--muted); font-size: 12px; grid-column: 1 / -1; }
-    .lastauth { padding: 10px 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-    .lastauth b { color: var(--ink); }
-    .game-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); }
-    .game-head h2 { font-size: 16px; margin: 0 auto 0 0; }
-    .game-status { padding: 8px 16px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
-    .game-status.ok { color: var(--ok); }
-    .game-status.bad { color: var(--bad); }
-    .game { padding: 12px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
-    .game:last-child { border-bottom: 0; }
-    .game.mine { background: var(--mine); }
-    .name { font-weight: 600; }
-    .turn { text-align: right; white-space: nowrap; }
-    .turn.mine { color: var(--accent); font-weight: 600; }
-    .meta { color: var(--muted); font-size: 13px; grid-column: 1 / -1; }
-    .players span.active { font-weight: 600; color: var(--ink); }
-    .footer { color: var(--muted); font-size: 13px; text-align: center; }
-    .footer a { color: var(--accent); }
-    .empty { padding: 14px 16px; color: var(--muted); }
-    @media (max-width: 560px) { .creds, .creds details[open] { grid-template-columns: 1fr; } }
-  </style>
+  <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <main>
   <h1>My DireWolf games</h1>
 
   <div class="card">
-    <form class="creds pad" id="creds" autocomplete="on" onsubmit="return false">
+    <form class="creds pad" id="creds" autocomplete="on">
       <label>Email <input id="username" type="email" autocomplete="username" required></label>
       <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
       <details>
@@ -69,130 +29,6 @@
   <p class="footer"><a href="/docs/">API docs</a> · <a href="/openapi.yaml">openapi.yaml</a></p>
 </main>
 
-<script>
-  const $ = (id) => document.getElementById(id);
-  const PROFILE = 'dwProfile'; // { username, deviceId, accessKey? }: never the password or tokens
-  const GAMES = { dune: 'Dune: Imperium', ark: 'Ark Nova', root: 'Root' };
-
-  /** In memory only: the most recent auth response, from whichever game it came. Gone on reload. */
-  let lastAuth = null; // { game, token, screenName, at }
-
-  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const ago = (ms) => {
-    if (!ms) return 'never';
-    const s = Math.round((Date.now() - ms) / 1000);
-    if (s < 60) return 'just now';
-    for (const [u, n] of [['d', 86400], ['h', 3600], ['m', 60]]) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
-  };
-  const time = (ms) => new Date(ms).toLocaleTimeString();
-
-  function getProfile() { try { return JSON.parse(localStorage.getItem(PROFILE)) || {}; } catch { return {}; } }
-  function saveProfile() {
-    localStorage.setItem(PROFILE, JSON.stringify({ username: $('username').value.trim(), deviceId: $('deviceId').value.trim(), accessKey: $('accessKey').value.trim() || undefined }));
-  }
-
-  async function post(path, body) {
-    const { accessKey } = getProfile();
-    const res = await fetch(path, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...(accessKey ? { 'x-access-key': accessKey } : {}) },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-    if (!res.ok) throw new Error(data.error === 'Wrong access key' ? 'This site needs an access key (under Advanced).' : data.error || `HTTP ${res.status}`);
-    return data;
-  }
-
-  function setStatus(game, text, kind = '') {
-    const el = $(`status-${game}`);
-    el.textContent = text;
-    el.className = `game-status ${kind}`;
-  }
-
-  function renderLastAuth() {
-    $('lastAuth').innerHTML = lastAuth
-      ? `Last auth: <b>${esc(GAMES[lastAuth.game])}</b> at ${time(lastAuth.at)}${lastAuth.screenName ? ` as ${esc(lastAuth.screenName)}` : ''}. Get games on any game uses this token.`
-      : 'Last auth: <b>none yet</b>. Press Auth on any game.';
-    for (const key of Object.keys(GAMES)) $(`get-${key}`).disabled = !lastAuth;
-  }
-
-  function renderGames(key, games) {
-    const sorted = [...games].sort((a, b) => b.myTurn - a.myTurn || b.lastMove - a.lastMove);
-    $(`list-${key}`).innerHTML = sorted.map((g) => `
-      <div class="game${g.myTurn ? ' mine' : ''}">
-        <div class="name">${esc(g.gameName)}</div>
-        <div class="turn${g.myTurn ? ' mine' : ''}">${g.myTurn ? 'Your turn' : `Waiting on ${esc(g.activePlayer)}`}</div>
-        <div class="meta">
-          Turn ${g.turnNumber} · ${esc(g.matchType)} · last move ${ago(g.lastMove)} ·
-          <span class="players">${g.players.map((p) => `<span class="${p.isActive ? 'active' : ''}">${esc(p.isMe ? 'you' : p.username)}</span>`).join(', ')}</span>
-        </div>
-      </div>`).join('') || '<div class="empty">No active games.</div>';
-  }
-
-  async function auth(key) {
-    if (!$('creds').reportValidity()) return;
-    saveProfile();
-    const button = $(`auth-${key}`);
-    button.disabled = true;
-    setStatus(key, `Authenticating as the ${GAMES[key]} client…`);
-    try {
-      const data = await post('/api/login', { game: key, username: $('username').value.trim(), password: $('password').value, deviceId: $('deviceId').value.trim() });
-      lastAuth = { game: key, token: data.token, screenName: data.screenName, at: Date.now() };
-      renderLastAuth();
-      setStatus(key, `Auth OK at ${time(lastAuth.at)}.`, 'ok');
-    } catch (err) {
-      setStatus(key, `Auth failed: ${err.message.replace(/^Auth failed: /, '')}`, 'bad');
-    } finally {
-      button.disabled = false;
-    }
-  }
-
-  async function getGames(key) {
-    if (!lastAuth) return;
-    const used = lastAuth;
-    const button = $(`get-${key}`);
-    button.disabled = true;
-    setStatus(key, `Fetching with the ${GAMES[used.game]} token…`);
-    try {
-      const data = await post('/api/games', { game: key, token: used.token });
-      renderGames(key, data.games);
-      const mine = data.games.filter((g) => g.myTurn).length;
-      setStatus(key, `${data.games.length} game${data.games.length === 1 ? '' : 's'}${mine ? `, ${mine} your turn` : ''}. Fetched ${time(data.checkedAt)} using the ${GAMES[used.game]} token${used.game === key ? '' : ' (cross-game)'}.`, 'ok');
-    } catch (err) {
-      $(`list-${key}`).innerHTML = '';
-      setStatus(key, `Get games failed using the ${GAMES[used.game]} token${used.game === key ? '' : ' (cross-game)'}: ${err.message}`, 'bad');
-    } finally {
-      button.disabled = !lastAuth;
-    }
-  }
-
-  $('games').innerHTML = Object.entries(GAMES).map(([key, name]) => `
-    <section class="card">
-      <div class="game-head">
-        <h2>${esc(name)}</h2>
-        <button id="auth-${key}" data-auth="${key}">Auth</button>
-        <button id="get-${key}" data-get="${key}" class="primary" disabled>Get games</button>
-      </div>
-      <div class="game-status" id="status-${key}">Not checked yet.</div>
-      <div id="list-${key}"></div>
-    </section>`).join('');
-  $('games').addEventListener('click', (e) => {
-    const t = e.target.closest('button');
-    if (t?.dataset.auth) auth(t.dataset.auth);
-    if (t?.dataset.get) getGames(t.dataset.get);
-  });
-
-  // Clean up the oldest format, which also stored the password.
-  if (localStorage.getItem('dwLogin')) {
-    try { const { username, deviceId, accessKey } = JSON.parse(localStorage.getItem('dwLogin')); localStorage.setItem(PROFILE, JSON.stringify({ username, deviceId, accessKey })); } catch {}
-    localStorage.removeItem('dwLogin');
-  }
-  const profile = getProfile();
-  $('username').value = profile.username || '';
-  $('deviceId').value = profile.deviceId || crypto.randomUUID().toUpperCase();
-  $('accessKey').value = profile.accessKey || '';
-  (profile.username ? $('password') : $('username')).focus();
-  renderLastAuth();
-</script>
+<script src="/app.js"></script>
 </body>
 </html>
