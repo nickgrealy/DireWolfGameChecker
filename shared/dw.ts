@@ -194,28 +194,26 @@ export interface CheckResult {
   games: GameSummary[];
 }
 
+/** Turns a getgames response into what the CLI and page show. Drops account IDs and metadata. */
+export function summarise(games: Game[], myAccountId: string): GameSummary[] {
+  return games.map((g) => ({
+    gameID: g.gameID,
+    gameName: g.gameName,
+    matchType: g.matchType,
+    turnNumber: g.turnNumber,
+    lastMove: g.lastMove,
+    createdAt: g.createdAt,
+    activePlayer: g.names.find((p) => p.accountID === g.activePlayer)?.username ?? 'unknown',
+    myTurn: g.activePlayer === myAccountId,
+    players: g.names.map((p) => ({ username: p.username, isMe: p.accountID === myAccountId, isActive: p.accountID === g.activePlayer })),
+  }));
+}
+
 /** Logs in as the given game's client (as the real client does), then lists that game's active games. */
 export async function checkGames(key: GameKey, creds: Credentials, env: NodeJS.ProcessEnv = process.env): Promise<CheckResult> {
   const game = GAMES[key];
   const auth = await authenticate(game, creds, env);
   // Send the raw body rather than JSON.stringify(parsed): the signature covers those exact bytes.
   const games = await getGames(game, auth.raw, env);
-  const me = auth.data.accountID;
-
-  return {
-    game: key,
-    name: game.name,
-    screenName: auth.data.attributes?.client?.ScreenName,
-    games: games.map((g) => ({
-      gameID: g.gameID,
-      gameName: g.gameName,
-      matchType: g.matchType,
-      turnNumber: g.turnNumber,
-      lastMove: g.lastMove,
-      createdAt: g.createdAt,
-      activePlayer: g.names.find((p) => p.accountID === g.activePlayer)?.username ?? 'unknown',
-      myTurn: g.activePlayer === me,
-      players: g.names.map((p) => ({ username: p.username, isMe: p.accountID === me, isActive: p.accountID === g.activePlayer })),
-    })),
-  };
+  return { game: key, name: game.name, screenName: auth.data.attributes?.client?.ScreenName, games: summarise(games, auth.data.accountID) };
 }

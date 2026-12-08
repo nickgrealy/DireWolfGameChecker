@@ -1,73 +1,46 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import { GAMES, checkGames, isGameKey, type CheckResult, type Credentials, type GameKey } from '../../shared/dw';
+import { GAMES, getGames, summarise, type AuthenticationData, type CheckResult, type GameKey } from '../../shared/dw';
+import { MAX_TOKEN, accessDenied, isString, json, rateLimited } from './_util';
 
 /**
  * POST /api/games
- * Body (JSON): { username, password, deviceId, game?: "dune" | "ark" | "root" | "all" }
- * Header (only if ACCESS_KEY is set on the server): x-access-key
+ * Body (JSON): { tokens: { dune?: string, ark?: string, root?: string } }
  *
- * Stateless pass-through: logs in to Dire Wolf with the caller's own credentials and returns their games.
- * Nothing is stored or logged. The response never contains the token, password, device ID or account IDs.
+ * Each token is a raw auth response from /api/login, sent verbatim as dwd_platform_token. No password involved.
+ * A game whose token Dire Wolf rejects comes back with expired: true, so the page can ask for the password again.
+ * Nothing is stored or logged here, and the response never contains tokens or account IDs.
  */
-
-const MAX_FIELD = 256;
-const RATE_LIMIT = { windowMs: 60_000, max: 10 };
-const hits = new Map<string, number[]>(); // per warm instance only: a speed bump, not a guarantee
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
-  });
-
-const sha256 = (s: string) => createHash('sha256').update(s).digest();
-const sameKey = (given: string, expected: string) => timingSafeEqual(sha256(given), sha256(expected));
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT.windowMs);
-  recent.push(now);
-  hits.set(ip, recent);
-  return recent.length > RATE_LIMIT.max;
-}
-
-function parseBody(body: unknown): { creds: Credentials; keys: GameKey[] } | string {
-  if (!body || typeof body !== 'object') return 'Expected a JSON body';
-  const { username, password, deviceId, game = 'all' } = body as Record<string, unknown>;
-  for (const [name, v] of Object.entries({ username, password, deviceId, game })) {
-    if (typeof v !== 'string' || !v || v.length > MAX_FIELD) return `Missing or invalid ${name}`;
-  }
-  const g = (game as string).toLowerCase();
-  const keys: GameKey[] = g === 'all' ? (Object.keys(GAMES) as GameKey[]) : isGameKey(g) ? [g] : [];
-  if (!keys.length) return `Unknown game "${g}"`;
-  return { creds: { username: username as string, password: password as string, deviceId: deviceId as string }, keys };
-}
+type Result = CheckResult | { game: GameKey; name: string; error: string; expired?: boolean };
 
 export default {
   async fetch(request: Request): Promise<Response> {
     if (request.method !== 'POST') return json(405, { error: 'Use POST' });
+    const denied = accessDenied(request) ?? rateLimited(request, 'games', 20);
+    if (denied) return denied;
 
-    const accessKey = process.env.ACCESS_KEY;
-    if (accessKey && !sameKey(request.headers.get('x-access-key') ?? '', accessKey)) {
-      return json(401, { error: 'Wrong access key' });
-    }
+    const body = (await request.json().catch(() => null)) as { tokens?: Record<string, unknown> } | null;
+    const entries = Object.entries(body?.tokens ?? {}).filter(([k]) => Object.hasOwn(GAMES, k)) as [GameKey, unknown][];
+    if (!entries.length) return json(400, { error: 'No tokens: sign in first' });
 
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
-    if (rateLimited(ip)) return json(429, { error: 'Too many requests, try again in a minute' });
-
-    const parsed = parseBody(await request.json().catch(() => null));
-    if (typeof parsed === 'string') return json(400, { error: parsed });
-
-    // One login per game, as each real client does. Games are fetched one at a time to keep the load polite.
-    const results: (CheckResult | { game: GameKey; name: string; error: string })[] = [];
-    for (const key of parsed.keys) {
+    const results: Result[] = [];
+    for (const [key, token] of entries) {
+      const game = GAMES[key];
+      let auth: AuthenticationData;
       try {
-        results.push(await checkGames(key, parsed.creds));
+        if (!isString(token, MAX_TOKEN)) throw new Error('bad');
+        auth = JSON.parse(token) as AuthenticationData;
+        if (typeof auth.accountID !== 'string') throw new Error('bad');
+      } catch {
+        results.push({ game: key, name: game.name, error: 'Invalid session, sign in again', expired: true });
+        continue;
+      }
+      try {
+        const games = await getGames(game, token);
+        results.push({ game: key, name: game.name, screenName: auth.attributes?.client?.ScreenName, games: summarise(games, auth.accountID) });
       } catch (err) {
         const message = (err as Error).message;
-        // Log only the game and message: never the request body.
-        console.error(`[${key}] ${message}`);
-        results.push({ game: key, name: GAMES[key].name, error: /HTTP 4\d\d/.test(message) && message.startsWith('Auth') ? 'Login failed: check your email and password' : message });
+        console.error(`[games ${key}] ${message.slice(0, 200)}`);
+        const expired = /^getgames failed: HTTP 4\d\d/.test(message);
+        results.push({ game: key, name: game.name, error: expired ? 'Session expired, sign in again' : 'Dire Wolf did not respond as expected', expired });
       }
     }
     return json(200, { checkedAt: Date.now(), results });

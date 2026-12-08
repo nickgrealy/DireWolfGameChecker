@@ -54,7 +54,7 @@
         <option value="root">Root</option>
       </select>
       <button id="refresh" class="primary">Refresh</button>
-      <button id="forget" title="Remove your password from this browser">Sign out</button>
+      <button id="forget" title="Forget this session">Sign out</button>
     </div>
   </header>
 
@@ -69,7 +69,7 @@
       <label id="accessKeyRow" hidden>Access key <input id="accessKey" type="password" autocomplete="off"></label>
     </details>
     <button class="primary">Sign in</button>
-    <p class="hint">Unofficial tool, not affiliated with Dire Wolf Digital. Your email, password and device ID are saved in this browser only. Each refresh sends them over HTTPS to this site's server, which uses them to log in to Dire Wolf and doesn't store them.</p>
+    <p class="hint">Unofficial tool, not affiliated with Dire Wolf Digital. Your password is sent once, over HTTPS, to this site's server, which uses it to log in to Dire Wolf and doesn't store it. The session is kept in this tab's memory only, so reloading the page asks for your password again. Only your email and device ID are saved in this browser.</p>
   </form>
 
   <div class="status" id="status"></div>
@@ -78,7 +78,10 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
-  const STORE = 'dwLogin';
+  const PROFILE = 'dwProfile'; // { username, deviceId, accessKey? }: never the password or tokens
+
+  /** In memory only: { screenName, tokens: { dune?, ark?, root? } }. Gone on reload or sign-out. */
+  let session = null;
 
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ago = (ms) => {
@@ -87,20 +90,25 @@
     if (s < 60) return 'just now';
     for (const [u, n] of [['d', 86400], ['h', 3600], ['m', 60]]) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
   };
-  const getLogin = () => { try { return JSON.parse(localStorage.getItem(STORE)) || null; } catch { return null; } };
+  const getProfile = () => { try { return JSON.parse(localStorage.getItem(PROFILE)) || {}; } catch { return {}; } };
+  const headers = () => {
+    const { accessKey } = getProfile();
+    return { 'content-type': 'application/json', ...(accessKey ? { 'x-access-key': accessKey } : {}) };
+  };
 
   function showLogin(message) {
-    const saved = getLogin() || {};
-    $('username').value = saved.username || '';
+    session = null;
+    const p = getProfile();
+    $('username').value = p.username || '';
     $('password').value = '';
-    $('deviceId').value = saved.deviceId || crypto.randomUUID().toUpperCase();
-    $('accessKey').value = saved.accessKey || '';
-    if (saved.accessKey) $('accessKeyRow').hidden = false;
+    $('deviceId').value = p.deviceId || crypto.randomUUID().toUpperCase();
+    $('accessKey').value = p.accessKey || '';
+    if (p.accessKey) $('accessKeyRow').hidden = false;
     $('loginForm').hidden = false;
     $('controls').hidden = true;
     $('results').innerHTML = '';
     $('status').textContent = message || '';
-    (saved.username ? $('password') : $('username')).focus();
+    (p.username ? $('password') : $('username')).focus();
   }
 
   function render(data) {
@@ -124,34 +132,33 @@
     }).join('');
     const total = data.results.reduce((n, r) => n + (r.games ? r.games.filter((g) => g.myTurn).length : 0), 0);
     document.title = total ? `(${total}) My DireWolf games` : 'My DireWolf games';
-    const who = data.results.find((r) => r.screenName)?.screenName;
-    $('status').textContent = `${who ? `Signed in as ${who}. ` : ''}Checked ${new Date(data.checkedAt).toLocaleTimeString()}`;
+    $('status').textContent = `${session.screenName ? `Signed in as ${session.screenName}. ` : ''}Checked ${new Date(data.checkedAt).toLocaleTimeString()}`;
   }
 
-  async function load() {
-    const login = getLogin();
-    if (!login || !login.password) return showLogin();
-    $('loginForm').hidden = true;
-    $('controls').hidden = false;
+  async function post(path, body) {
+    const res = await fetch(path, { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    return { res, data };
+  }
+
+  async function loadGames() {
+    if (!session) return showLogin();
+    const pick = $('game').value;
+    const tokens = Object.fromEntries(Object.entries(session.tokens).filter(([k]) => pick === 'all' || k === pick));
+    if (!Object.keys(tokens).length) { $('results').innerHTML = ''; $('status').textContent = session.loginErrors[pick] || 'Not signed in to that game.'; return; }
     $('refresh').disabled = true;
     $('status').textContent = 'Checking…';
     try {
-      const res = await fetch('/api/games', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...(login.accessKey ? { 'x-access-key': login.accessKey } : {}) },
-        body: JSON.stringify({ username: login.username, password: login.password, deviceId: login.deviceId, game: $('game').value }),
-      });
-      const body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-      if (res.status === 401) {
-        $('accessKeyRow').hidden = false;
-        $('loginForm').querySelector('details').open = true;
-        return showLogin('This site needs an access key. Ask whoever runs it.');
+      const { res, data } = await post('/api/games', { tokens });
+      if (res.status === 401) return showLogin('This site needs an access key. Ask whoever runs it.');
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      for (const r of data.results) if (r.expired) delete session.tokens[r.game];
+      if (!Object.keys(session.tokens).length) return showLogin('Your session expired. Enter your password again.');
+      // Games whose login failed at sign-in still get a section, so they don't silently disappear.
+      for (const [game, error] of Object.entries(session.loginErrors)) {
+        if (pick === 'all' || pick === game) data.results.push({ game, name: $('game').querySelector(`option[value="${game}"]`).textContent, error });
       }
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      if (body.results.length && body.results.every((r) => r.error && r.error.startsWith('Login failed'))) {
-        return showLogin(body.results[0].error);
-      }
-      render(body);
+      render(data);
     } catch (err) {
       $('status').textContent = `Couldn't load games: ${err.message}`;
     } finally {
@@ -159,28 +166,40 @@
     }
   }
 
-  $('loginForm').addEventListener('submit', (e) => {
+  $('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    localStorage.setItem(STORE, JSON.stringify({
-      username: $('username').value.trim(),
-      password: $('password').value,
-      deviceId: $('deviceId').value.trim(),
-      accessKey: $('accessKey').value.trim() || undefined,
-    }));
+    const profile = { username: $('username').value.trim(), deviceId: $('deviceId').value.trim(), accessKey: $('accessKey').value.trim() || undefined };
+    localStorage.setItem(PROFILE, JSON.stringify(profile));
+    const password = $('password').value;
     $('password').value = '';
-    load();
+    $('status').textContent = 'Signing in…';
+    try {
+      const { res, data } = await post('/api/login', { username: profile.username, password, deviceId: profile.deviceId, game: 'all' });
+      if (res.status === 401 && data.error === 'Wrong access key') {
+        $('accessKeyRow').hidden = false;
+        $('loginForm').querySelector('details').open = true;
+        return showLogin('This site needs an access key. Ask whoever runs it.');
+      }
+      if (!res.ok) return showLogin(data.error || `HTTP ${res.status}`);
+      session = { screenName: data.screenName, tokens: data.tokens, loginErrors: data.errors || {} };
+      $('loginForm').hidden = true;
+      $('controls').hidden = false;
+      await loadGames();
+    } catch (err) {
+      showLogin(`Couldn't sign in: ${err.message}`);
+    }
   });
-  $('refresh').addEventListener('click', load);
-  $('game').addEventListener('change', () => { localStorage.setItem('dwGame', $('game').value); load(); });
-  $('forget').addEventListener('click', () => {
-    const saved = getLogin();
-    // Keep email and device ID for next time; forget the password.
-    if (saved) localStorage.setItem(STORE, JSON.stringify({ username: saved.username, deviceId: saved.deviceId, accessKey: saved.accessKey }));
-    showLogin('Signed out. Your password was removed from this browser.');
-  });
+  $('refresh').addEventListener('click', loadGames);
+  $('game').addEventListener('change', () => { localStorage.setItem('dwGame', $('game').value); loadGames(); });
+  $('forget').addEventListener('click', () => showLogin('Signed out.'));
 
+  // Clean up the older format, which also stored the password.
+  if (localStorage.getItem('dwLogin')) {
+    try { const { username, deviceId, accessKey } = JSON.parse(localStorage.getItem('dwLogin')); localStorage.setItem(PROFILE, JSON.stringify({ username, deviceId, accessKey })); } catch {}
+    localStorage.removeItem('dwLogin');
+  }
   $('game').value = localStorage.getItem('dwGame') || 'all';
-  load();
+  showLogin();
 </script>
 </body>
 </html>
